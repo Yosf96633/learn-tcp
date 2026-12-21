@@ -1,13 +1,18 @@
 #include <iostream>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include <csignal>
 #include <cstring>
 using namespace std;
 
 int main()
 {
+    // Auto-reap children so they don't become zombies
+    signal(SIGCHLD, SIG_IGN);
+
     // 1. Create socket
     int socket_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (socket_fd < 0)
@@ -16,7 +21,7 @@ int main()
         return 1;
     }
 
-    // Allow rebinding the port even if it's in TIME_WAIT from a previous run
+    // Allow rebinding the port even if it's in TIME_WAIT
     int opt = 1;
     setsockopt(socket_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
@@ -45,7 +50,7 @@ int main()
 
     std::cout << "Server listening on 127.0.0.1:8080\n";
 
-    // 5. Accept loop — serve clients one at a time, forever
+    // 5. Accept loop — fork a child per client
     while (true)
     {
         sockaddr_in client_address;
@@ -57,37 +62,62 @@ int main()
         if (client_fd < 0)
         {
             perror("accept");
-            continue;   // don't kill the server over one failed accept
+            continue;
         }
 
         std::cout << "Client connected\n";
 
-        // 6. Read one message from this client
-        char buffer[1024];
-        ssize_t n = recv(client_fd, buffer, sizeof(buffer) - 1, 0);
-        cout<<"n : "<<n<<endl;
-        if (n > 0)
+        pid_t pid = fork();
+        if (pid < 0)
         {
-            buffer[n] = '\0';
-            std::cout << "Client said: " << buffer << "\n";
-
-            const char *reply = "Got it\n";
-            send(client_fd, reply, strlen(reply), 0);
+            perror("fork");
+            close(client_fd);
+            continue;
         }
-        else if (n == 0)
+        else if (pid == 0)
         {
-            std::cout << "Client disconnected\n";
+            // ---- CHILD ----
+            close(socket_fd);   // child doesn't need the listening socket
+            cout<<"PID in Child : "<< pid <<endl;
+            char buffer[1024];
+            while (true)
+            {
+                ssize_t n = recv(client_fd, buffer, sizeof(buffer) - 1, 0);
+                if (n > 0)
+                {
+                    buffer[n] = '\0';
+                    std::cout << "[child " << getpid()
+                              << "] Client said: " << buffer << "\n";
+
+                    const char *reply = "Got it\n";
+                    send(client_fd, reply, strlen(reply), 0);
+                }
+                else if (n == 0)
+                {
+                    std::cout << "[child " << getpid()
+                              << "] Client disconnected\n";
+                    break;
+                }
+                else
+                {
+                    perror("recv");
+                    break;
+                }
+            }
+
+            close(client_fd);
+            _exit(0);           // child exits here, never returns to accept loop
         }
         else
         {
-            perror("recv");
+            // ---- PARENT ----
+            cout<<"PID in parent : "<< pid <<endl;
+            cout<<"process id in parent : "<< getpid() << endl;
+            close(client_fd);   // parent doesn't use this client's socket
+            // SIGCHLD=SIG_IGN handles reaping; no waitpid needed
         }
-
-        // 7. Close only this client's socket; keep listening for the next one
-        close(client_fd);
     }
 
-    // Unreachable, but good practice
     close(socket_fd);
     return 0;
 }
