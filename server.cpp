@@ -65,7 +65,7 @@ int main()
         // 6. Read one message from this client
         char buffer[1024];
         ssize_t n = recv(client_fd, buffer, sizeof(buffer) - 1, 0);
-
+        cout<<"n : "<<n<<endl;
         if (n > 0)
         {
             buffer[n] = '\0';
