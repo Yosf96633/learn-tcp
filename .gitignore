@@ -7,3 +7,6 @@ client
 # Python
 __pycache__/
 *.pyc
+
+# C++
+demo.cpp
