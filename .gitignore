@@ -1,0 +1,9 @@
+# Compiled binaries
+server
+client
+*.o
+*.out
+
+# Python
+__pycache__/
+*.pyc
