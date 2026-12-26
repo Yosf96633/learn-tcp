@@ -1,6 +1,7 @@
 # Compiled binaries
 server
 client
+demo
 *.o
 *.out
 
