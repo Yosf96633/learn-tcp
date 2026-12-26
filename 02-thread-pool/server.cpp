@@ -2,14 +2,17 @@
 #include <unistd.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#include <arpa/inet.h> 
+#include <arpa/inet.h>
 #include <cstring>
+#include <cctype>
+#include <string>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
 #include <queue>
 #include <vector>
 #include <atomic>
+#include <unordered_map>
 
 using namespace std;
 
@@ -20,6 +23,27 @@ condition_variable queue_cv;
 
 // Set to false on shutdown (used to wake up all workers)
 atomic<bool> running{true};
+
+// Read-only after startup, so workers can use it without a mutex
+unordered_map<string, string> number_words;
+
+void init_number_words()
+{
+    const char *words[50] = {
+        "ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE", "TEN",
+        "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN", "SEVENTEEN",
+        "EIGHTEEN", "NINETEEN", "TWENTY",
+        "TWENTY-ONE", "TWENTY-TWO", "TWENTY-THREE", "TWENTY-FOUR", "TWENTY-FIVE",
+        "TWENTY-SIX", "TWENTY-SEVEN", "TWENTY-EIGHT", "TWENTY-NINE", "THIRTY",
+        "THIRTY-ONE", "THIRTY-TWO", "THIRTY-THREE", "THIRTY-FOUR", "THIRTY-FIVE",
+        "THIRTY-SIX", "THIRTY-SEVEN", "THIRTY-EIGHT", "THIRTY-NINE", "FORTY",
+        "FORTY-ONE", "FORTY-TWO", "FORTY-THREE", "FORTY-FOUR", "FORTY-FIVE",
+        "FORTY-SIX", "FORTY-SEVEN", "FORTY-EIGHT", "FORTY-NINE", "FIFTY"
+    };
+
+    for (int i = 0; i < 50; i++)
+        number_words[to_string(i + 1)] = words[i];
+}
 
 // ---- Worker thread function ----
 void worker_loop(int worker_id)
@@ -46,11 +70,18 @@ void worker_loop(int worker_id)
         ssize_t n = recv(client_fd, buffer, sizeof(buffer) - 1, 0);
         if (n > 0)
         {
-            buffer[n] = '\0';
-            cout << "[worker " << worker_id << "] Client said: " << buffer << "\n";
+            string key(buffer, n);
 
-            const char *reply = "Got it\n";
-            send(client_fd, reply, strlen(reply), 0);
+            // Remove trailing whitespace such as "\n"
+            while (!key.empty() && isspace(static_cast<unsigned char>(key.back())))
+                key.pop_back();
+
+            string reply = "NOT FOUND\n";
+            auto it = number_words.find(key);
+            if (it != number_words.end())
+                reply = it->second + "\n";
+
+            send(client_fd, reply.c_str(), reply.size(), 0);
         }
         else if (n == 0)
         {
@@ -67,6 +98,9 @@ void worker_loop(int worker_id)
 
 int main()
 {
+    // 0. Fill the lookup table before any worker thread starts
+    init_number_words();
+
     // 1. Create listening socket
     int socket_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (socket_fd < 0)
@@ -101,7 +135,7 @@ int main()
         return 1;
     }
 
-    std::cout << "Server listening on 127.0.0.1:8080 (thread pool)\n";
+    cout << "Server listening on 127.0.0.1:8080 (thread pool)\n";
 
     // 5. Spawn worker threads
     const int WORKER_COUNT = 8;
@@ -111,7 +145,7 @@ int main()
         workers.emplace_back(worker_loop, i);
     }
 
-    // 6. Main thread: accept loop → push client_fd to queue
+    // 6. Main thread: accept loop, push client_fd to queue
     while (true)
     {
         sockaddr_in client_address;
